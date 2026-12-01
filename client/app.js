@@ -1,5 +1,6 @@
 import { Chess } from "chess.js";
 import "./app.css";
+import { assessPosition } from "./rules.js";
 import icons from "flaskmate-icons";
 
 const $ = (id) => document.getElementById(id);
@@ -44,6 +45,8 @@ let selected = null,
   sound = false,
   board3d = null,
   available = true;
+let claimed = null,
+  feedback = "";
 let focusSquare = "e2",
   dialogAction = null,
   audio = null;
@@ -51,6 +54,7 @@ try {
   const saved = JSON.parse(localStorage.getItem(storageKey));
   if (saved) {
     if (saved.pgn) game.loadPgn(saved.pgn);
+    claimed = saved.claimed ?? null;
     if (Object.hasOwn(finishes, saved.finish)) finish = saved.finish;
     if (saved.view === "2d") view = "2d";
     blackSide = saved.blackSide === true;
@@ -59,11 +63,31 @@ try {
 } catch {
   game.reset();
 }
+let position = assessPosition(game);
+function claimRecord() {
+  return position.claims.find((option) => option.value === claimed);
+}
+function outcome() {
+  return claimRecord() ? "1/2-1/2" : position.result;
+}
+function updatePosition() {
+  claimed = null;
+  feedback = "";
+  position = assessPosition(game);
+}
 function save() {
+  game.setHeader("Result", outcome());
   try {
     localStorage.setItem(
       storageKey,
-      JSON.stringify({ pgn: game.pgn(), view, finish, blackSide, sound }),
+      JSON.stringify({
+        pgn: game.pgn(),
+        claimed,
+        view,
+        finish,
+        blackSide,
+        sound,
+      }),
     );
   } catch {
     /* Storage may be disabled in private browsing. */
@@ -113,6 +137,7 @@ $("dialog").addEventListener("close", () => {
 function play(from, to, promotion) {
   game.move({ from, to, ...(promotion ? { promotion } : {}) });
   selected = null;
+  updatePosition();
   focusSquare = to;
   tap();
   save();
@@ -121,7 +146,8 @@ function play(from, to, promotion) {
   ledger.scrollTop = ledger.scrollHeight;
 }
 function choose(square) {
-  if (game.isGameOver()) return;
+  if (outcome() !== "*") return;
+  feedback = "";
   if (selected === square) {
     selected = null;
     render();
@@ -149,22 +175,45 @@ function choose(square) {
       return;
     }
   }
-  selected = game.get(square)?.color === game.turn() ? square : null;
+  const ownPiece = game.get(square)?.color === game.turn();
+  if (ownPiece) selected = square;
+  else if (selected)
+    feedback =
+      "The " +
+      names[game.get(selected).type] +
+      " on " +
+      selected +
+      " cannot move to " +
+      square +
+      ".";
+  else if (game.get(square))
+    feedback = (game.turn() === "w" ? "White" : "Black") + " moves next.";
   focusSquare = square;
   render();
 }
-function message() {
-  const side = game.turn() === "w" ? "White" : "Black",
-    other = side === "White" ? "Black" : "White";
-  if (game.isCheckmate()) return "Checkmate. " + other + " wins.";
-  if (game.isStalemate()) return "Draw by stalemate.";
-  if (game.isThreefoldRepetition()) return "Draw by threefold repetition.";
-  if (game.isInsufficientMaterial()) return "Draw by insufficient material.";
-  if (game.isDrawByFiftyMoves()) return "Draw by the fifty-move rule.";
-  if (selected) return selected + " selected. Choose a highlighted square.";
-  if (game.isCheck()) return side + " is in check.";
-  return "Select a " + side.toLowerCase() + " piece to see its legal moves.";
+function message(legal) {
+  const reason = claimRecord()?.reason || position.reason;
+  if (reason) return reason;
+  const side = game.turn() === "w" ? "White" : "Black";
+  const check = position.checkedKing ? side + " is in check. " : "";
+  if (feedback) return check + feedback;
+  if (selected && !legal.length)
+    return (
+      check +
+      "The " +
+      names[game.get(selected).type] +
+      " on " +
+      selected +
+      " has no legal moves."
+    );
+  if (selected)
+    return check + selected + " selected. Choose a highlighted square.";
+  return (
+    check.trim() ||
+    "Select a " + side.toLowerCase() + " piece to see its legal moves."
+  );
 }
+
 function drawFlat(legal, last) {
   const grid = $("flat"),
     hadFocus = grid.contains(document.activeElement);
@@ -178,6 +227,7 @@ function drawFlat(legal, last) {
         (r + f) % 2 ? "dark" : "",
         p?.color === "w" ? "whitepiece" : "",
         selected === sq ? "selected" : "",
+        position.checkedKing === sq ? "in-check" : "",
         legal.includes(sq) ? "legal" : "",
         p ? "capture" : "",
         last?.from === sq || last?.to === sq ? "last" : "",
@@ -190,12 +240,13 @@ function drawFlat(legal, last) {
           (p
             ? " " + (p.color === "w" ? "white " : "black ") + names[p.type]
             : " empty") +
-          (legal.includes(sq) ? ", legal move" : ""),
+          (legal.includes(sq) ? ", legal move" : "") +
+          (position.checkedKing === sq ? ", in check" : ""),
       );
       btn.setAttribute("aria-pressed", String(selected === sq));
       if (p) {
         btn.textContent = symbols[p.type];
-        btn.draggable = p.color === game.turn() && !game.isGameOver();
+        btn.draggable = p.color === game.turn() && outcome() === "*";
       }
       const rank = f === (blackSide ? 7 : 0) ? String(8 - r) : "",
         file = r === (blackSide ? 0 : 7) ? "abcdefgh"[f] : "";
@@ -247,18 +298,27 @@ $("flat").ondrop = (e) => {
   e.preventDefault();
   const from = e.dataTransfer.getData("text/plain"),
     to = e.target.closest("button")?.dataset.square;
-  if (
-    /^[a-h][1-8]$/.test(from) &&
-    to &&
-    from !== to &&
-    game.get(from)?.color === game.turn()
-  ) {
-    selected = from;
-    choose(to);
-  }
+  if (/^[a-h][1-8]$/.test(from) && to && from !== to) drop(from, to);
 };
+function canDrag(square) {
+  return outcome() === "*" && game.get(square)?.color === game.turn();
+}
+function startDrag(square) {
+  selected = square;
+  focusSquare = square;
+  feedback = "";
+  render();
+}
+function drop(from, to) {
+  if (!canDrag(from)) return;
+  selected = from;
+  if (game.get(to)?.color === game.turn()) {
+    feedback = "Your own piece occupies " + to + ".";
+    render();
+  } else choose(to);
+}
 function render() {
-  const history = game.history({ verbose: true }),
+  const history = position.history,
     last = history.at(-1),
     legal = selected
       ? [
@@ -272,7 +332,8 @@ function render() {
   $("viewport").hidden = !three;
   $("flat").hidden = three;
   board3d?.show(three);
-  if (three) board3d?.render(game, selected, legal, last, theme);
+  if (three)
+    board3d?.render(game, selected, legal, last, theme, position.checkedKing);
   else drawFlat(legal, last);
   $("view3").setAttribute("aria-pressed", String(three));
   $("view2").setAttribute("aria-pressed", String(!three));
@@ -280,7 +341,9 @@ function render() {
   $("view-label").textContent = three ? "3D BOARD" : "2D BOARD";
   icon(document.querySelector(".stage-tag i"), three ? "box" : "grid-2x2");
   const gesture = $("gesture");
-  gesture.lastChild.textContent = three ? " Drag to orbit" : " Select to move";
+  gesture.lastChild.textContent = three
+    ? " Drag a piece to move"
+    : " Select to move";
   icon(gesture.querySelector("i"), three ? "orbit" : "mouse-pointer-2");
   $("finish-name").textContent = theme.name;
   document.body.style.setProperty("--tile", theme.tile);
@@ -295,17 +358,11 @@ function render() {
     ["b", "black"],
   ]) {
     const active = game.turn() === color;
-    $(id).querySelector(".turn").textContent = game.isCheckmate()
-      ? !active
-        ? "Winner"
-        : ""
-      : game.isDraw()
-        ? "Draw"
-        : active
-          ? game.isCheck()
-            ? "In check"
-            : "To move"
-          : "";
+    let label = "";
+    if (outcome() === "1/2-1/2") label = "Draw";
+    else if (outcome() !== "*") label = active ? "" : "Winner";
+    else if (active) label = position.checkedKing ? "In check" : "To move";
+    $(id).querySelector(".turn").textContent = label;
   }
   const rows = [];
   for (let i = 0; i < history.length; i += 2) {
@@ -325,8 +382,10 @@ function render() {
   $("empty").hidden = !!history.length;
   $("count").textContent =
     history.length + (history.length === 1 ? " move" : " moves");
-  $("undo").disabled = !history.length;
-  $("status").textContent = message();
+  $("undo").disabled = !history.length && !claimRecord();
+  $("undo-label").textContent = claimRecord() ? "Undo claim" : "Undo move";
+  $("claim").hidden = !position.claims.length || outcome() !== "*";
+  $("status").textContent = message(legal);
   $("sound").setAttribute("aria-pressed", String(sound));
   $("sound").setAttribute(
     "aria-label",
@@ -344,11 +403,32 @@ $("sound").onclick = () => {
   render();
 };
 $("undo").onclick = () => {
-  const move = game.undo();
+  const move = claimRecord() ? null : game.undo();
+  updatePosition();
   selected = null;
   if (move) focusSquare = move.from;
   save();
   render();
+};
+$("claim").onclick = () => {
+  const now = position.claims[0]?.value === "now";
+  modal(
+    "Claim a draw?",
+    now
+      ? position.claims[0].reason.replace(
+          "Draw claimed",
+          "You can claim a draw",
+        )
+      : "Choose the move you intend to play. A successful claim ends the game before that move is played.",
+    position.claims.map((c) => [c.value, c.label]),
+    (value) => {
+      if (!position.claims.some((c) => c.value === value)) return;
+      claimed = value;
+      selected = null;
+      save();
+      render();
+    },
+  );
 };
 $("new").onclick = () =>
   modal(
@@ -359,6 +439,7 @@ $("new").onclick = () =>
     [["new", "Start game"]],
     () => {
       game.reset();
+      updatePosition();
       selected = null;
       blackSide = false;
       focusSquare = "e2";
@@ -386,7 +467,13 @@ async function loadBoard() {
   try {
     const { createBoard } = await import("./board3d.js");
     if (board3d) return;
-    board3d = createBoard($("viewport"), choose, fallback);
+    board3d = createBoard($("viewport"), {
+      onSelect: choose,
+      canDrag,
+      startDrag,
+      drop,
+      onFailure: fallback,
+    });
     board3d.flip(blackSide);
     render();
   } catch (err) {

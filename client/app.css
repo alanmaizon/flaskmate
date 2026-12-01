@@ -762,3 +762,8 @@ dialog p {
     white-space: nowrap;
   }
 }
+
+.sq.in-check {
+  outline: 4px solid #b13d24;
+  outline-offset: -4px;
+}

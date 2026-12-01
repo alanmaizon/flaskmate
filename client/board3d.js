@@ -228,7 +228,10 @@ function woodGrain() {
   texture.colorSpace = T.SRGBColorSpace;
   return texture;
 }
-export function createBoard(container, onSelect, onFailure) {
+export function createBoard(
+  container,
+  { onSelect, canDrag, startDrag, drop, onFailure },
+) {
   const renderer = new T.WebGLRenderer({
     antialias: true,
     alpha: true,
@@ -366,6 +369,7 @@ export function createBoard(container, onSelect, onFailure) {
     transparent: true,
     opacity: 0.87,
   });
+  const checkMat = new T.MeshBasicMaterial({ color: "#de6955" });
   const lastMat = new T.MeshBasicMaterial({
     color: "#efbe6b",
     transparent: true,
@@ -431,38 +435,7 @@ export function createBoard(container, onSelect, onFailure) {
     marks.add(m);
   }
   const ray = new T.Raycaster();
-  let pointer = null;
-  container.onpointerdown = (e) => {
-    if (e.button !== 0 || pointer) return;
-    pointer = {
-      id: e.pointerId,
-      x: e.clientX,
-      y: e.clientY,
-      a: azimuth,
-      t: elevation,
-      moved: false,
-    };
-    container.setPointerCapture(e.pointerId);
-  };
-  container.onpointermove = (e) => {
-    if (!pointer || e.pointerId !== pointer.id) return;
-    const dx = e.clientX - pointer.x,
-      dy = e.clientY - pointer.y;
-    if (Math.hypot(dx, dy) > 5) pointer.moved = true;
-    if (pointer.moved) {
-      azimuth = pointer.a - dx * 0.009;
-      elevation = Math.max(0.38, Math.min(1.38, pointer.t + dy * 0.007));
-      resize();
-    }
-  };
-  container.onpointercancel = () => {
-    pointer = null;
-  };
-  container.onpointerup = (e) => {
-    if (!pointer || e.pointerId !== pointer.id) return;
-    const click = !pointer.moved;
-    pointer = null;
-    if (!click) return;
+  function pick(e, squaresOnly = false) {
     const rect = container.getBoundingClientRect();
     ray.setFromCamera(
       new T.Vector2(
@@ -471,11 +444,78 @@ export function createBoard(container, onSelect, onFailure) {
       ),
       camera,
     );
-    const hit = ray.intersectObjects([...targets, ...men.children], true)[0];
+    const hit = ray.intersectObjects(
+      squaresOnly ? targets : [...targets, ...men.children],
+      true,
+    )[0];
     if (!hit) return;
     let obj = hit.object;
     while (obj && !obj.userData.square) obj = obj.parent;
-    if (obj) onSelect(obj.userData.square);
+    return obj?.userData.square;
+  }
+  let pointer = null;
+  let dragged = null;
+  function restorePiece() {
+    if (!dragged) return;
+    const square = tileCenters[dragged.userData.square];
+    dragged.position.set(square.x, 0.052, square.z);
+    dragged = null;
+    draw();
+  }
+  container.onpointerdown = (e) => {
+    if (e.button !== 0 || pointer) return;
+    const square = pick(e);
+    pointer = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      a: azimuth,
+      t: elevation,
+      from: square && canDrag(square) ? square : null,
+      moved: false,
+    };
+    container.setPointerCapture(e.pointerId);
+  };
+  container.onpointermove = (e) => {
+    if (!pointer || e.pointerId !== pointer.id) return;
+    const dx = e.clientX - pointer.x,
+      dy = e.clientY - pointer.y;
+    if (!pointer.moved) {
+      if (Math.hypot(dx, dy) <= 5) return;
+      pointer.moved = true;
+      if (pointer.from) {
+        startDrag(pointer.from);
+        dragged = men.children.find(
+          (m) => m.isGroup && m.userData.square === pointer.from,
+        );
+      }
+    }
+    if (pointer.from) {
+      const square = pick(e, true);
+      if (dragged && square) {
+        const p = tileCenters[square];
+        dragged.position.set(p.x, 0.28, p.z);
+        draw();
+      }
+    } else {
+      azimuth = pointer.a - dx * 0.009;
+      elevation = Math.max(0.38, Math.min(1.38, pointer.t + dy * 0.007));
+      resize();
+    }
+  };
+  container.onlostpointercapture = container.onpointercancel = () => {
+    pointer = null;
+    restorePiece();
+  };
+  container.onpointerup = (e) => {
+    if (!pointer || e.pointerId !== pointer.id) return;
+    const { from, moved } = pointer;
+    pointer = null;
+    restorePiece();
+    const square = pick(e, !!from && moved);
+    if (!square) return;
+    if (!moved) onSelect(square);
+    else if (from && from !== square) drop(from, square);
   };
   renderer.domElement.addEventListener("webglcontextlost", (e) => {
     e.preventDefault();
@@ -483,7 +523,7 @@ export function createBoard(container, onSelect, onFailure) {
     onFailure();
   });
   return {
-    render(game, selected, legal, last, finish) {
+    render(game, selected, legal, last, finish, checkedKing) {
       light.color.set(finish.light);
       dark.color.set(finish.tile);
       rim.color.set(finish.rim);
@@ -505,6 +545,7 @@ export function createBoard(container, onSelect, onFailure) {
       if (last)
         for (const sq of [last.from, last.to])
           marker(sq, selection, lastMat, 0.051);
+      if (checkedKing) marker(checkedKing, ring, checkMat, 0.058);
       if (selected) marker(selected, selection, gold, 0.054);
       for (const sq of legal)
         marker(sq, game.get(sq) ? ring : dot, gold, 0.057);
