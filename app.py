@@ -1,80 +1,59 @@
-from flask import Flask, render_template, session, request, jsonify
+import os
+import secrets
+
+import chess
+from flask import Flask, jsonify, render_template, request, session
 
 app = Flask(__name__)
-app.secret_key = "Replace me with a real secret key for production use"
+app.secret_key = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
 
-@app.route('/')
+
+@app.get("/")
 def index():
-    if 'player1' not in session:
-        session['player1'] = initialize_player_state(is_white=True)
-    
-    if 'player2' not in session:
-        session['player2'] = initialize_player_state(is_white=False)
+    # The playing room keeps its game locally. Legacy API clients use a signed session.
+    session.setdefault("position", chess.STARTING_FEN)
+    return render_template("index.html")
 
-    return render_template('index.html')
 
-def initialize_player_state(is_white):
-    board = [
-        ['r', 'n', 'b', 'q', 'k', 'b', 'n', 'r'],
-        ['p', 'p', 'p', 'p', 'p', 'p', 'p', 'p'],
-        ['', '', '', '', '', '', '', ''],
-        ['', '', '', '', '', '', '', ''],
-        ['', '', '', '', '', '', '', ''],
-        ['', '', '', '', '', '', '', ''],
-        ['P', 'P', 'P', 'P', 'P', 'P', 'P', 'P'],
-        ['R', 'N', 'B', 'Q', 'K', 'B', 'N', 'R']
-    ]
-    
-    return {
-        'board': board,
-        'is_player_turn': is_white,  # White starts first
-        'move_history': [],
-        'en_passant_target': None,
-        'castling_rights': {
-            'white': {'kingside': True, 'queenside': True},
-            'black': {'kingside': True, 'queenside': True}
-        }
-    }
-
-@app.route('/move', methods=['POST'])
+@app.post("/move")
 def move():
-    player_id = request.json.get('player_id')
-    player_key = f'player{player_id}'
-    
-    if player_key not in session:
-        return jsonify({'success': False, 'error': 'Player not found'}), 400
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or "position" not in session:
+        return jsonify(success=False, error="Start a game first"), 400
 
-    # Retrieve the current player's state
-    player_state = session[player_key]
-    other_player_key = 'player2' if player_key == 'player1' else 'player1'
-    other_player_state = session.get(other_player_key)
-    
-    # Handle the move (simplified example; you'd need proper move validation here)
-    move_data = request.json
-    from_row = move_data['from_row']
-    from_col = move_data['from_col']
-    to_row = move_data['to_row']
-    to_col = move_data['to_col']
-    piece = move_data['piece']
-    
-    # Update the board for both players
-    player_state['board'][to_row][to_col] = piece
-    player_state['board'][from_row][from_col] = ''
-    
-    if other_player_state:
-        other_player_state['board'] = player_state['board']
+    board = chess.Board(session["position"])
+    expected_player = "1" if board.turn == chess.WHITE else "2"
+    if str(payload.get("player_id")) != expected_player:
+        return jsonify(success=False, error="Wait for your turn"), 400
 
-    # Update the move history and any other relevant state
-    player_state['move_history'].append(move_data)
-    if other_player_state:
-        other_player_state['move_history'].append(move_data)
+    coords = [payload.get(key) for key in ("from_row", "from_col", "to_row", "to_col")]
+    if any(type(value) is not int or not 0 <= value < 8 for value in coords):
+        return jsonify(success=False, error="Invalid square"), 400
+    start_row, start_col, end_row, end_col = coords
+    start = chess.square(start_col, 7 - start_row)
+    end = chess.square(end_col, 7 - end_row)
+    piece = board.piece_at(start)
+    if not piece or payload.get("piece", piece.symbol()) != piece.symbol():
+        return jsonify(success=False, error="Select a piece on the board"), 400
 
-    # Update the session data
-    session[player_key] = player_state
-    if other_player_state:
-        session[other_player_key] = other_player_state
-    
-    return jsonify({'success': True, 'board': player_state['board']})
+    promotion = None
+    if piece.piece_type == chess.PAWN and end_row in (0, 7):
+        symbol = payload.get("promotion", "q")
+        if not isinstance(symbol, str) or symbol.lower() not in ("q", "r", "b", "n"):
+            return jsonify(success=False, error="Invalid promotion"), 400
+        promotion = chess.PIECE_SYMBOLS.index(symbol.lower())
+    candidate = chess.Move(start, end, promotion=promotion)
+    if board.is_game_over() or candidate not in board.legal_moves:
+        return jsonify(success=False, error="Illegal move"), 400
 
-if __name__ == '__main__':
-    app.run(debug=True)
+    board.push(candidate)
+    session["position"] = board.fen()
+    squares = [
+        [board.piece_at(chess.square(file, rank)) for file in range(8)]
+        for rank in reversed(range(8))
+    ]
+    return jsonify(success=True, board=[[p.symbol() if p else "" for p in row] for row in squares])
+
+
+if __name__ == "__main__":
+    app.run()
