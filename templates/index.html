@@ -1,17 +1,157 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Flask & Mate</title>
-        <link rel="icon" type="image/png" href="{{ url_for('static', filename='rook.png') }}">
-        <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    </head>
-    <body>
-        <h1>Flask Mate</h1>
-        <p>Version 1.0 | Chess game</p>
-        <button type="button" id="undo-button">Undo</button>
-        <div id="chess-board"></div>
-        <script src="{{ url_for('static', filename='chess.js') }}"></script>
-    </body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f7f5ee" />
+    <meta
+      name="description"
+      content="A chess room for two. Play on a sculpted 3D board and keep every move in the scorebook."
+    />
+    <title>FlaskMate — The playing room</title>
+    <link rel="icon" href="/static/rook.png" />
+    <link rel="stylesheet" href="/static/build/app.css" />
+    <script type="module" src="/static/build/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap topbar">
+        <a class="brand" href="/" aria-label="FlaskMate home"
+          ><span class="brandmark" data-icon="chess-rook"></span>FlaskMate</a
+        >
+        <div class="top-actions">
+          <button class="quiet" id="sound" aria-pressed="false">
+            <i data-icon="volume-x"></i><span>Sound off</span></button
+          ><button class="solid" id="new">
+            <i data-icon="plus"></i>New game
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="intro">
+        <div>
+          <div class="eyebrow"><span class="rule"></span>LOCAL CHESS CLUB</div>
+          <h1>
+            The playing <em>room<span>.</span></em>
+          </h1>
+          <p>One board, two players. Take a seat and make your move.</p>
+        </div>
+        <div class="mode"><i data-icon="users-round"></i> Pass &amp; play</div>
+      </div>
+      <div class="workspace">
+        <section class="table" aria-label="Chess table">
+          <div class="stage" id="stage">
+            <div class="stage-head">
+              <span class="stage-tag"
+                ><i data-icon="box"></i
+                ><span id="view-label">3D BOARD</span></span
+              >
+              <div class="view-switch" aria-label="Board view">
+                <button id="view3" aria-pressed="true">3D</button
+                ><button id="view2" aria-pressed="false">2D</button>
+              </div>
+            </div>
+            <div
+              id="viewport"
+              aria-label="3D chessboard. Select 2D for keyboard play."
+            ></div>
+            <div id="flat" hidden aria-label="Chessboard"></div>
+            <div class="stage-foot">
+              <span id="gesture"><i data-icon="orbit"></i> Drag to orbit</span
+              ><button id="flip">
+                <i data-icon="rotate-cw"></i> Flip board
+              </button>
+            </div>
+          </div>
+          <div class="table-foot">
+            <div class="set-name">
+              <span class="mini-check"></span>
+              <div>
+                <span class="eyebrow">BOARD FINISH</span
+                ><strong id="finish-name">Club green</strong>
+              </div>
+            </div>
+            <div class="swatches" aria-label="Board finish">
+              <button
+                data-finish="club"
+                aria-label="Club green"
+                title="Club green"
+              ></button
+              ><button
+                data-finish="walnut"
+                aria-label="Walnut"
+                title="Walnut"
+              ></button
+              ><button
+                data-finish="slate"
+                aria-label="Midnight slate"
+                title="Midnight slate"
+              ></button>
+            </div>
+          </div>
+        </section>
+        <aside class="journal">
+          <div class="journal-head">
+            <div class="eyebrow">
+              <i data-icon="notebook-pen"></i> MATCH JOURNAL
+            </div>
+            <h2>Scorebook</h2>
+          </div>
+          <div class="players" aria-live="polite">
+            <div class="player" id="white">
+              <span class="avatar ivory" data-icon="chess-knight"></span>
+              <div><strong>White</strong><small>Player one</small></div>
+              <span class="turn"></span>
+            </div>
+            <div class="player" id="black">
+              <span class="avatar ebony" data-icon="chess-knight"></span>
+              <div><strong>Black</strong><small>Player two</small></div>
+              <span class="turn"></span>
+            </div>
+          </div>
+          <div class="record">
+            <div class="record-head">
+              <h3>Move history</h3>
+              <span id="count">0 moves</span>
+            </div>
+            <div class="ledger">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">No.</th>
+                    <th scope="col">White</th>
+                    <th scope="col">Black</th>
+                  </tr>
+                </thead>
+                <tbody id="moves"></tbody>
+              </table>
+              <div id="empty">
+                <i data-icon="chess-pawn"></i><em>The first move is yours.</em>
+              </div>
+            </div>
+          </div>
+          <div class="journal-foot">
+            <button id="undo" disabled>
+              <i data-icon="undo-2"></i><span id="undo-label">Undo move</span>
+            </button>
+            <button id="claim" hidden>Claim draw</button>
+          </div>
+        </aside>
+      </div>
+      <div class="statusline" role="status">
+        <i data-icon="mouse-pointer-2"></i
+        ><span id="status">Select a white piece to see its legal moves.</span>
+      </div>
+    </main>
+    <dialog id="dialog">
+      <form method="dialog">
+        <div class="eyebrow">FLASKMATE</div>
+        <h2 id="dialog-title"></h2>
+        <p id="dialog-copy"></p>
+        <div id="choices"></div>
+        <button value="cancel" class="cancel">Cancel</button>
+      </form>
+    </dialog>
+  </body>
 </html>
